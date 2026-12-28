@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { X } from 'lucide-react';
 import { DONALKY_SLIDES } from './data/krishna';
-import type { ParticleHudConfig } from './components/DonalkyParticleCanvas';
+import { DonalkyParticleCanvas, ParticleHudConfig } from './components/DonalkyParticleCanvas';
 import { Header, PageRoute } from './components/Header';
 import { Hero } from './components/Hero';
 import { LazySection } from './components/LazySection';
@@ -11,7 +11,6 @@ import {
   loadAboutPage,
   loadContactPage,
   loadCredentialsPage,
-  loadDonalkyParticleCanvas,
   loadExperienceSection,
   loadFolderWork,
   loadKeyboardFooter3D,
@@ -20,10 +19,6 @@ import {
   loadWorkPage,
   startBackgroundWarmup,
 } from './utils/loaders';
-
-const DonalkyParticleCanvas = lazy(() =>
-  loadDonalkyParticleCanvas().then((m) => ({ default: m.DonalkyParticleCanvas }))
-);
 const PracticeMatrix = lazy(() =>
   loadPracticeMatrix().then((m) => ({ default: m.PracticeMatrix }))
 );
@@ -198,15 +193,13 @@ function PortfolioShell() {
   return (
     <>
       {look === 'glass' && (
-        <Suspense fallback={null}>
-          <DonalkyParticleCanvas
-            slideIndex={slideIndex}
-            c1={modalColors?.c1 ?? activeSlide.c1}
-            c2={modalColors?.c2 ?? activeSlide.c2}
-            hud={hud}
-            motionPaused={motionPaused}
-          />
-        </Suspense>
+        <DonalkyParticleCanvas
+          slideIndex={slideIndex}
+          c1={modalColors?.c1 ?? activeSlide.c1}
+          c2={modalColors?.c2 ?? activeSlide.c2}
+          hud={hud}
+          motionPaused={motionPaused}
+        />
       )}
 
       <Header

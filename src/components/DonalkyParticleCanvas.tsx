@@ -27,6 +27,8 @@ const COUNT = GRID_W * GRID_H; // 53,248 crisp GPU particles
 const VERTEX_SHADER = /* glsl */ `
   uniform float uTime;
   uniform float uTransition;
+  uniform float uFromIndex;
+  uniform float uToIndex;
   uniform float uSize;
   uniform float uScatter;
   uniform float uMouseRadius;
@@ -35,14 +37,24 @@ const VERTEX_SHADER = /* glsl */ `
   uniform float uGravityStrength;
   uniform vec3 uGravityPos;
 
-  attribute vec3 aPosStart;
-  attribute vec3 aPosEnd;
-  attribute float aAlphaStart;
-  attribute float aAlphaEnd;
-  attribute float aSeed;
+  attribute vec4 aForm0;
+  attribute vec4 aForm1;
+  attribute vec4 aForm2;
+  attribute vec4 aForm3;
+  attribute vec4 aForm4;
+  attribute vec4 aForm5;
 
   varying float vAlpha;
   varying float vY;
+
+  vec4 getFormation(float idx) {
+    if (idx < 0.5) return aForm0;
+    if (idx < 1.5) return aForm1;
+    if (idx < 2.5) return aForm2;
+    if (idx < 3.5) return aForm3;
+    if (idx < 4.5) return aForm4;
+    return aForm5;
+  }
 
   // Ashima 3D Simplex Noise
   vec4 permute(vec4 x){return mod(((x*34.0)+1.0)*x, 289.0);}
@@ -91,19 +103,14 @@ const VERTEX_SHADER = /* glsl */ `
   }
 
   void main() {
-    vec3 pos = mix(aPosStart, aPosEnd, uTransition);
-    float alpha = mix(aAlphaStart, aAlphaEnd, uTransition);
+    vec4 fStart = getFormation(uFromIndex);
+    vec4 fEnd = getFormation(uToIndex);
+    vec3 pos = mix(fStart.xyz, fEnd.xyz, uTransition);
+    float alpha = mix(fStart.w, fEnd.w, uTransition);
 
-    // Scatter burst mid-transition
+    // Zero-noise GPU scatter burst mid-transition using precomputed unit direction in position attribute
     float burst = sin(uTransition * 3.14159265);
-    if (burst > 0.001) {
-      vec3 dir = normalize(vec3(
-        snoise(pos * 0.6 + aSeed),
-        snoise(pos * 0.6 + aSeed + 12.4),
-        snoise(pos * 0.6 + aSeed + 27.1)
-      ));
-      pos += dir * burst * uScatter;
-    }
+    pos += position * (burst * uScatter);
 
     // Spatially coherent idle drift (no per-particle random seed so facial features stay crisp)
     float n1 = snoise(vec3(pos.xy * 0.55, uTime * 0.25));
@@ -154,44 +161,35 @@ const FRAGMENT_SHADER = /* glsl */ `
   }
 `;
 
-interface Formation {
-  positions: Float32Array;
-  alphas: Float32Array;
-}
-
-function makeFormation(
+function makePackedFormation(
   fn: (ix: number, iy: number, u: number, v: number) => [number, number, number, number]
-): Formation {
-  const positions = new Float32Array(COUNT * 3);
-  const alphas = new Float32Array(COUNT);
+): Float32Array {
+  const data = new Float32Array(COUNT * 4);
   for (let y = 0; y < GRID_H; y++) {
     for (let x = 0; x < GRID_W; x++) {
-      const i = y * GRID_W + x;
+      const i = (y * GRID_W + x) * 4;
       const u = x / GRID_W;
       const v = y / GRID_H;
       const [px, py, pz, a] = fn(x, y, u, v);
-      positions[i * 3] = px;
-      positions[i * 3 + 1] = py;
-      positions[i * 3 + 2] = pz;
-      alphas[i] = a;
+      data[i] = px;
+      data[i + 1] = py;
+      data[i + 2] = pz;
+      data[i + 3] = a;
     }
   }
-  return { positions, alphas };
+  return data;
 }
 
-function buildInitialFormation(): Formation {
-  // 0: Initial soft portrait aura (replaced immediately once IMG_2546.webp loads)
-  return makeFormation((_, __, u, v) => {
-    const ang = u * Math.PI * 2;
-    const rad = 0.6 + v * 2.2;
-    return [Math.cos(ang) * rad, (v - 0.5) * 4.5, Math.sin(ang) * rad * 0.4, 0.45];
-  });
-}
-
-function buildSecondaryFormations(): Formation[] {
+function buildAllFormations(): Float32Array[] {
   return [
+    // 0: Initial soft portrait aura (replaced once IMG_2546.webp finishes decoding)
+    makePackedFormation((_, __, u, v) => {
+      const ang = u * Math.PI * 2;
+      const rad = 0.6 + v * 2.2;
+      return [Math.cos(ang) * rad, (v - 0.5) * 4.5, Math.sin(ang) * rad * 0.4, 0.45];
+    }),
     // 1: Experience I — Flowing Enterprise Analytics Torus Wave
-    makeFormation((_, __, u, v) => {
+    makePackedFormation((_, __, u, v) => {
       const theta = u * Math.PI * 2;
       const phi = v * Math.PI * 2;
       const R = 2.05 + 0.35 * Math.sin(theta * 3.0);
@@ -203,7 +201,7 @@ function buildSecondaryFormations(): Formation[] {
       return [px, py, pz, a];
     }),
     // 2: Experience II — Agile & MarTech Double Ribbon Helix
-    makeFormation((_, __, u, v) => {
+    makePackedFormation((_, __, u, v) => {
       const t = (u - 0.5) * 6.4;
       const strand = v < 0.5 ? 1 : -1;
       const localV = (v < 0.5 ? v * 2 : (v - 0.5) * 2) - 0.5;
@@ -216,7 +214,7 @@ function buildSecondaryFormations(): Formation[] {
       return [px, py, pz, Math.max(0.12, a)];
     }),
     // 3: Core Stack — Medallion Lakehouse Concentric Rings (Bronze, Silver, Gold)
-    makeFormation((_, __, u, v) => {
+    makePackedFormation((_, __, u, v) => {
       const tier = Math.floor(v * 3); // 0, 1, 2
       const localV = (v * 3) % 1;
       const ang = u * Math.PI * 2;
@@ -228,7 +226,7 @@ function buildSecondaryFormations(): Formation[] {
       return [px, py, pz, Math.max(0.15, a)];
     }),
     // 4: AI & Emerging Tech — 3D Neural Sphere Lattice
-    makeFormation((_, __, u, v) => {
+    makePackedFormation((_, __, u, v) => {
       const phi = Math.acos(1 - 2 * v);
       const theta = u * Math.PI * 2 * 3.0;
       const r = 2.25 + 0.38 * Math.sin(phi * 6.0) * Math.cos(theta * 3.0);
@@ -239,7 +237,7 @@ function buildSecondaryFormations(): Formation[] {
       return [px, py, pz, a];
     }),
     // 5: Credentials & Awards — Golden Crowned Starburst
-    makeFormation((_, __, u, v) => {
+    makePackedFormation((_, __, u, v) => {
       const ang = u * Math.PI * 2;
       const dist = Math.pow(v, 0.7) * 2.85;
       const spike = 1 + 0.28 * Math.cos(ang * 8.0);
@@ -252,6 +250,24 @@ function buildSecondaryFormations(): Formation[] {
   ];
 }
 
+// Precompute seeded unit scatter directions once so slide bursts cost zero CPU/GPU noise
+function buildBurstDirections(): Float32Array {
+  const dirs = new Float32Array(COUNT * 3);
+  for (let i = 0; i < COUNT; i++) {
+    // Deterministic Fibonacci + Golden Ratio spherical scatter
+    const z = ((i * 0.61803398875) % 1) * 2 - 1;
+    const phi = ((i * 0.38196601125) % 1) * Math.PI * 2;
+    const r = Math.sqrt(Math.max(0, 1 - z * z));
+    dirs[i * 3] = Math.cos(phi) * r;
+    dirs[i * 3 + 1] = Math.sin(phi) * r;
+    dirs[i * 3 + 2] = z;
+  }
+  return dirs;
+}
+
+const PREBUILT_FORMATIONS = buildAllFormations();
+const PREBUILT_BURST_DIRS = buildBurstDirections();
+
 export function DonalkyParticleCanvas({
   slideIndex,
   c1,
@@ -262,16 +278,10 @@ export function DonalkyParticleCanvas({
   const mountRef = useRef<HTMLDivElement>(null);
   const hudRef = useRef(hud);
   const motionPausedRef = useRef(motionPaused);
-  const formationsRef = useRef<Formation[]>([buildInitialFormation()]);
-  const secondaryBuiltRef = useRef(false);
   const activeIdxRef = useRef(0);
   const wakeRenderRef = useRef<(() => void) | null>(null);
-
-  const ensureAllFormations = () => {
-    if (secondaryBuiltRef.current) return;
-    secondaryBuiltRef.current = true;
-    formationsRef.current = [formationsRef.current[0], ...buildSecondaryFormations()];
-  };
+  const tmpColor1 = useRef(new THREE.Color(c1));
+  const tmpColor2 = useRef(new THREE.Color(c2));
 
   useEffect(() => {
     motionPausedRef.current = motionPaused;
@@ -281,6 +291,8 @@ export function DonalkyParticleCanvas({
   const uniformsRef = useRef<{
     uTime: { value: number };
     uTransition: { value: number };
+    uFromIndex: { value: number };
+    uToIndex: { value: number };
     uSize: { value: number };
     uScatter: { value: number };
     uMouseRadius: { value: number };
@@ -304,31 +316,16 @@ export function DonalkyParticleCanvas({
     }
   }, [hud]);
 
-  // Morph formation & colors whenever slideIndex, c1, or c2 changes
+  // Pure uniform switch — zero CPU array copies and zero GPU buffer re-uploads!
   useEffect(() => {
-    const geo = geoRef.current;
     const uniforms = uniformsRef.current;
-    if (!geo || !uniforms) return;
+    if (!uniforms) return;
 
-    if (slideIndex > 0) {
-      ensureAllFormations();
-    }
+    const targetIdx = slideIndex % PREBUILT_FORMATIONS.length;
+    if (targetIdx === activeIdxRef.current && uniforms.uTransition.value >= 1) return;
 
-    const targetIdx = slideIndex % formationsRef.current.length;
-    const currentPositions = geo.attributes.aPosEnd.array as Float32Array;
-    const currentAlphas = geo.attributes.aAlphaEnd.array as Float32Array;
-    (geo.attributes.aPosStart.array as Float32Array).set(currentPositions);
-    (geo.attributes.aAlphaStart.array as Float32Array).set(currentAlphas);
-
-    const nextForm = formationsRef.current[targetIdx];
-    (geo.attributes.aPosEnd.array as Float32Array).set(nextForm.positions);
-    (geo.attributes.aAlphaEnd.array as Float32Array).set(nextForm.alphas);
-
-    geo.attributes.aPosStart.needsUpdate = true;
-    geo.attributes.aPosEnd.needsUpdate = true;
-    geo.attributes.aAlphaStart.needsUpdate = true;
-    geo.attributes.aAlphaEnd.needsUpdate = true;
-
+    uniforms.uFromIndex.value = activeIdxRef.current;
+    uniforms.uToIndex.value = targetIdx;
     activeIdxRef.current = targetIdx;
 
     uniforms.uTransition.value = 0;
@@ -339,10 +336,22 @@ export function DonalkyParticleCanvas({
       ease: 'power2.inOut',
     });
 
-    const col1 = new THREE.Color(c1);
-    const col2 = new THREE.Color(c2);
-    gsap.to(uniforms.uColor1.value, { r: col1.r, g: col1.g, b: col1.b, duration: 1.4 });
-    gsap.to(uniforms.uColor2.value, { r: col2.r, g: col2.g, b: col2.b, duration: 1.4 });
+    tmpColor1.current.set(c1);
+    tmpColor2.current.set(c2);
+    gsap.killTweensOf(uniforms.uColor1.value);
+    gsap.killTweensOf(uniforms.uColor2.value);
+    gsap.to(uniforms.uColor1.value, {
+      r: tmpColor1.current.r,
+      g: tmpColor1.current.g,
+      b: tmpColor1.current.b,
+      duration: 1.4,
+    });
+    gsap.to(uniforms.uColor2.value, {
+      r: tmpColor2.current.r,
+      g: tmpColor2.current.g,
+      b: tmpColor2.current.b,
+      duration: 1.4,
+    });
   }, [slideIndex, c1, c2]);
 
   useEffect(() => {
@@ -374,33 +383,19 @@ export function DonalkyParticleCanvas({
     const bloomPass = new UnrealBloomPass(new THREE.Vector2(width, height), 0.38, 0.35, 0.24);
     composer.addPass(bloomPass);
 
-    // Precompute slides 1..5 in idle time after first frame
-    const wWin = window as Window & {
-      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
-    };
-    if (typeof wWin.requestIdleCallback === 'function') {
-      wWin.requestIdleCallback(() => ensureAllFormations(), { timeout: 1200 });
-    } else {
-      window.setTimeout(() => ensureAllFormations(), 300);
-    }
-
-    // Geometry buffers
-    const f0 = formationsRef.current[0];
+    // Pre-upload ALL 6 morph formations onto static GPU buffers at startup
     const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(f0.positions), 3));
-    geo.setAttribute('aPosStart', new THREE.BufferAttribute(new Float32Array(f0.positions), 3));
-    geo.setAttribute('aPosEnd', new THREE.BufferAttribute(new Float32Array(f0.positions), 3));
-    geo.setAttribute('aAlphaStart', new THREE.BufferAttribute(new Float32Array(f0.alphas), 1));
-    geo.setAttribute('aAlphaEnd', new THREE.BufferAttribute(new Float32Array(f0.alphas), 1));
-
-    const seeds = new Float32Array(COUNT);
-    for (let i = 0; i < COUNT; i++) seeds[i] = Math.random() * 100;
-    geo.setAttribute('aSeed', new THREE.BufferAttribute(seeds, 1));
+    geo.setAttribute('position', new THREE.BufferAttribute(PREBUILT_BURST_DIRS, 3));
+    for (let i = 0; i < PREBUILT_FORMATIONS.length; i++) {
+      geo.setAttribute(`aForm${i}`, new THREE.BufferAttribute(PREBUILT_FORMATIONS[i], 4));
+    }
     geoRef.current = geo;
 
     const uniforms = {
       uTime: { value: 0 },
       uTransition: { value: 1 },
+      uFromIndex: { value: 0 },
+      uToIndex: { value: 0 },
       uSize: { value: hudRef.current.particleSize },
       uScatter: { value: hudRef.current.scatter },
       uMouseRadius: { value: hudRef.current.mouseRadius },
@@ -423,6 +418,7 @@ export function DonalkyParticleCanvas({
     });
 
     const points = new THREE.Points(geo, mat);
+    points.frustumCulled = false;
     scene.add(points);
 
     // Sample ./IMG_2546.webp (strictly above-shoulders crop, white bg removed) into Formation 0
@@ -469,33 +465,34 @@ export function DonalkyParticleCanvas({
         lumBuf[i] = (r * 0.299 + g * 0.587 + b * 0.114) / 255;
       }
 
-      const pos = new Float32Array(COUNT * 3);
-      const alp = new Float32Array(COUNT);
+      const form0 = PREBUILT_FORMATIONS[0];
+      const form0Attr = geo.attributes.aForm0 as THREE.BufferAttribute;
 
       for (let y = 0; y < GRID_H; y++) {
         const ny = y / GRID_H; // 0 top -> 1 bottom
         for (let x = 0; x < GRID_W; x++) {
           const nx = (x / GRID_W - 0.5) * 2; // -1 left -> 1 right
           const i = y * GRID_W + x;
+          const out = i * 4;
 
           const wx = (x / GRID_W - 0.5) * 5.2;
           const wy = (0.5 - y / GRID_H) * 4.7;
 
           if (fg[i] === 0) {
-            pos[i * 3] = wx;
-            pos[i * 3 + 1] = wy;
-            pos[i * 3 + 2] = 0;
-            alp[i] = 0;
+            form0[out] = wx;
+            form0[out + 1] = wy;
+            form0[out + 2] = 0;
+            form0[out + 3] = 0;
             continue;
           }
 
           // Suppress blazer/shoulder corners at the bottom so only head & upper neck remain
           const maxHalfWidthAtY = ny > 0.72 ? Math.max(0.18, 0.52 - (ny - 0.72) * 1.15) : 1.0;
           if (Math.abs(nx) > maxHalfWidthAtY) {
-            pos[i * 3] = wx;
-            pos[i * 3 + 1] = wy;
-            pos[i * 3 + 2] = 0;
-            alp[i] = 0;
+            form0[out] = wx;
+            form0[out + 1] = wy;
+            form0[out + 2] = 0;
+            form0[out + 3] = 0;
             continue;
           }
 
@@ -517,28 +514,18 @@ export function DonalkyParticleCanvas({
           const fringeScale = hasBgNeighbor ? 0.3 : 1;
 
           const wz = (lum * 0.95 + edge * 0.3 - 0.35) * 1.25;
-          pos[i * 3] = wx;
-          pos[i * 3 + 1] = wy;
-          pos[i * 3 + 2] = wz;
+          form0[out] = wx;
+          form0[out + 1] = wy;
+          form0[out + 2] = wz;
 
           // Sculpted highlights + crisp edge contours (hairline, glasses frames, eyes, beard)
           const sculpted = Math.pow(Math.max(0, (lum - 0.28) / 0.72), 1.65);
           const intensity = Math.min(1, sculpted * 0.78 + edge * 1.15);
-          alp[i] = intensity * bottomFade * fringeScale;
+          form0[out + 3] = intensity * bottomFade * fringeScale;
         }
       }
 
-      formationsRef.current[0] = { positions: pos, alphas: alp };
-      if (activeIdxRef.current === 0) {
-        (geo.attributes.aPosStart.array as Float32Array).set(pos);
-        (geo.attributes.aPosEnd.array as Float32Array).set(pos);
-        (geo.attributes.aAlphaStart.array as Float32Array).set(alp);
-        (geo.attributes.aAlphaEnd.array as Float32Array).set(alp);
-        geo.attributes.aPosStart.needsUpdate = true;
-        geo.attributes.aPosEnd.needsUpdate = true;
-        geo.attributes.aAlphaStart.needsUpdate = true;
-        geo.attributes.aAlphaEnd.needsUpdate = true;
-      }
+      form0Attr.needsUpdate = true;
     };
 
     // Raycast plane for 3D mouse repulsion & gravity well
