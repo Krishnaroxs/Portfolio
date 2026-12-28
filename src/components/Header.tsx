@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { FileText, Layers, Menu, Pause, Play, X } from 'lucide-react';
 import { PROFILE } from '../data/krishna';
+import { prefetchLook, prefetchRoute } from '../utils/loaders';
 
 export type PageRoute = 'home' | 'work' | 'process' | 'about' | 'credentials' | 'contact';
 
@@ -111,6 +112,8 @@ export function Header({
               type="button"
               className={`look-btn ${look === 'paper' ? 'active' : ''}`}
               onClick={() => onToggleLook('paper')}
+              onMouseEnter={() => prefetchLook('paper')}
+              onFocus={() => prefetchLook('paper')}
               aria-pressed={look === 'paper'}
             >
               <FileText size={13} />
@@ -120,6 +123,8 @@ export function Header({
               type="button"
               className={`look-btn ${look === 'glass' ? 'active' : ''}`}
               onClick={() => onToggleLook('glass')}
+              onMouseEnter={() => prefetchLook('glass')}
+              onFocus={() => prefetchLook('glass')}
               aria-pressed={look === 'glass'}
             >
               <Layers size={13} />
@@ -136,6 +141,8 @@ export function Header({
               type="button"
               className={`nav-link ${route === item.id ? 'active' : ''}`}
               onClick={() => onNavigate(item.id)}
+              onMouseEnter={() => prefetchRoute(item.id)}
+              onFocus={() => prefetchRoute(item.id)}
             >
               {item.label}
             </button>
@@ -268,6 +275,8 @@ export function Header({
                   onNavigate(item.id);
                   setDrawerOpen(false);
                 }}
+                onMouseEnter={() => prefetchRoute(item.id)}
+                onFocus={() => prefetchRoute(item.id)}
                 style={{
                   textAlign: 'left',
                   padding: '9px 12px',

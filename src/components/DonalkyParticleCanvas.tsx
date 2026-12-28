@@ -3,10 +3,7 @@ import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
-import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
-import { FXAAShader } from 'three/examples/jsm/shaders/FXAAShader.js';
 import gsap from 'gsap';
-import { PROFILE } from '../data/krishna';
 
 export interface ParticleHudConfig {
   particleSize: number;
@@ -20,11 +17,12 @@ export interface DonalkyParticleCanvasProps {
   c1: string;
   c2: string;
   hud: ParticleHudConfig;
+  motionPaused?: boolean;
 }
 
-const GRID_W = 320;
-const GRID_H = 260;
-const COUNT = GRID_W * GRID_H; // 83,200 crisp GPU particles
+const GRID_W = 256;
+const GRID_H = 208;
+const COUNT = GRID_W * GRID_H; // 53,248 crisp GPU particles
 
 const VERTEX_SHADER = /* glsl */ `
   uniform float uTime;
@@ -134,7 +132,7 @@ const VERTEX_SHADER = /* glsl */ `
 
     vec4 mvPos = modelViewMatrix * vec4(pos, 1.0);
     gl_Position = projectionMatrix * mvPos;
-    gl_PointSize = max(1.4, uSize * 34.0 / -mvPos.z);
+    gl_PointSize = max(1.5, uSize * 37.0 / -mvPos.z);
   }
 `;
 
@@ -161,40 +159,39 @@ interface Formation {
   alphas: Float32Array;
 }
 
-function buildProceduralFormations(): Formation[] {
-  const formations: Formation[] = [];
-
-  // Formation 0: Placeholder until portrait image loads (radial nebula)
-  const make = (fn: (ix: number, iy: number, u: number, v: number) => [number, number, number, number]) => {
-    const positions = new Float32Array(COUNT * 3);
-    const alphas = new Float32Array(COUNT);
-    for (let y = 0; y < GRID_H; y++) {
-      for (let x = 0; x < GRID_W; x++) {
-        const i = y * GRID_W + x;
-        const u = x / GRID_W;
-        const v = y / GRID_H;
-        const [px, py, pz, a] = fn(x, y, u, v);
-        positions[i * 3] = px;
-        positions[i * 3 + 1] = py;
-        positions[i * 3 + 2] = pz;
-        alphas[i] = a;
-      }
+function makeFormation(
+  fn: (ix: number, iy: number, u: number, v: number) => [number, number, number, number]
+): Formation {
+  const positions = new Float32Array(COUNT * 3);
+  const alphas = new Float32Array(COUNT);
+  for (let y = 0; y < GRID_H; y++) {
+    for (let x = 0; x < GRID_W; x++) {
+      const i = y * GRID_W + x;
+      const u = x / GRID_W;
+      const v = y / GRID_H;
+      const [px, py, pz, a] = fn(x, y, u, v);
+      positions[i * 3] = px;
+      positions[i * 3 + 1] = py;
+      positions[i * 3 + 2] = pz;
+      alphas[i] = a;
     }
-    return { positions, alphas };
-  };
+  }
+  return { positions, alphas };
+}
 
-  // 0: Initial soft portrait aura (replaced immediately once krishna-portrait.jpg loads)
-  formations.push(
-    make((_, __, u, v) => {
-      const ang = u * Math.PI * 2;
-      const rad = 0.6 + v * 2.2;
-      return [Math.cos(ang) * rad, (v - 0.5) * 4.5, Math.sin(ang) * rad * 0.4, 0.45];
-    })
-  );
+function buildInitialFormation(): Formation {
+  // 0: Initial soft portrait aura (replaced immediately once IMG_2546.webp loads)
+  return makeFormation((_, __, u, v) => {
+    const ang = u * Math.PI * 2;
+    const rad = 0.6 + v * 2.2;
+    return [Math.cos(ang) * rad, (v - 0.5) * 4.5, Math.sin(ang) * rad * 0.4, 0.45];
+  });
+}
 
-  // 1: Experience I — Flowing Enterprise Analytics Torus Wave
-  formations.push(
-    make((_, __, u, v) => {
+function buildSecondaryFormations(): Formation[] {
+  return [
+    // 1: Experience I — Flowing Enterprise Analytics Torus Wave
+    makeFormation((_, __, u, v) => {
       const theta = u * Math.PI * 2;
       const phi = v * Math.PI * 2;
       const R = 2.05 + 0.35 * Math.sin(theta * 3.0);
@@ -204,12 +201,9 @@ function buildProceduralFormations(): Formation[] {
       const pz = r * Math.sin(phi);
       const a = 0.3 + 0.65 * Math.pow(0.5 + 0.5 * Math.sin(phi + theta * 2), 2);
       return [px, py, pz, a];
-    })
-  );
-
-  // 2: Experience II — Agile & MarTech Double Ribbon Helix
-  formations.push(
-    make((_, __, u, v) => {
+    }),
+    // 2: Experience II — Agile & MarTech Double Ribbon Helix
+    makeFormation((_, __, u, v) => {
       const t = (u - 0.5) * 6.4;
       const strand = v < 0.5 ? 1 : -1;
       const localV = (v < 0.5 ? v * 2 : (v - 0.5) * 2) - 0.5;
@@ -220,12 +214,9 @@ function buildProceduralFormations(): Formation[] {
       const pz = Math.sin(angle) * rad;
       const a = 0.22 + 0.72 * (1 - Math.abs(localV) * 1.6);
       return [px, py, pz, Math.max(0.12, a)];
-    })
-  );
-
-  // 3: Core Stack — Medallion Lakehouse Concentric Rings (Bronze, Silver, Gold)
-  formations.push(
-    make((_, __, u, v) => {
+    }),
+    // 3: Core Stack — Medallion Lakehouse Concentric Rings (Bronze, Silver, Gold)
+    makeFormation((_, __, u, v) => {
       const tier = Math.floor(v * 3); // 0, 1, 2
       const localV = (v * 3) % 1;
       const ang = u * Math.PI * 2;
@@ -235,12 +226,9 @@ function buildProceduralFormations(): Formation[] {
       const pz = Math.sin(ang) * radius;
       const a = 0.35 + 0.6 * (1 - Math.abs(localV - 0.5) * 1.8);
       return [px, py, pz, Math.max(0.15, a)];
-    })
-  );
-
-  // 4: AI & Emerging Tech — 3D Neural Sphere Lattice
-  formations.push(
-    make((_, __, u, v) => {
+    }),
+    // 4: AI & Emerging Tech — 3D Neural Sphere Lattice
+    makeFormation((_, __, u, v) => {
       const phi = Math.acos(1 - 2 * v);
       const theta = u * Math.PI * 2 * 3.0;
       const r = 2.25 + 0.38 * Math.sin(phi * 6.0) * Math.cos(theta * 3.0);
@@ -249,12 +237,9 @@ function buildProceduralFormations(): Formation[] {
       const pz = r * Math.sin(phi) * Math.sin(theta);
       const a = 0.25 + 0.7 * Math.abs(Math.sin(phi * 5));
       return [px, py, pz, a];
-    })
-  );
-
-  // 5: Credentials & Awards — Golden Crowned Starburst
-  formations.push(
-    make((_, __, u, v) => {
+    }),
+    // 5: Credentials & Awards — Golden Crowned Starburst
+    makeFormation((_, __, u, v) => {
       const ang = u * Math.PI * 2;
       const dist = Math.pow(v, 0.7) * 2.85;
       const spike = 1 + 0.28 * Math.cos(ang * 8.0);
@@ -263,17 +248,35 @@ function buildProceduralFormations(): Formation[] {
       const pz = Math.sin(dist * 2.4) * 0.65;
       const a = 0.18 + 0.78 * (1 - v * 0.65);
       return [px, py, pz, a];
-    })
-  );
-
-  return formations;
+    }),
+  ];
 }
 
-export function DonalkyParticleCanvas({ slideIndex, c1, c2, hud }: DonalkyParticleCanvasProps) {
+export function DonalkyParticleCanvas({
+  slideIndex,
+  c1,
+  c2,
+  hud,
+  motionPaused = false,
+}: DonalkyParticleCanvasProps) {
   const mountRef = useRef<HTMLDivElement>(null);
   const hudRef = useRef(hud);
-  const formationsRef = useRef<Formation[]>(buildProceduralFormations());
+  const motionPausedRef = useRef(motionPaused);
+  const formationsRef = useRef<Formation[]>([buildInitialFormation()]);
+  const secondaryBuiltRef = useRef(false);
   const activeIdxRef = useRef(0);
+  const wakeRenderRef = useRef<(() => void) | null>(null);
+
+  const ensureAllFormations = () => {
+    if (secondaryBuiltRef.current) return;
+    secondaryBuiltRef.current = true;
+    formationsRef.current = [formationsRef.current[0], ...buildSecondaryFormations()];
+  };
+
+  useEffect(() => {
+    motionPausedRef.current = motionPaused;
+    if (!motionPaused) wakeRenderRef.current?.();
+  }, [motionPaused]);
 
   const uniformsRef = useRef<{
     uTime: { value: number };
@@ -306,6 +309,10 @@ export function DonalkyParticleCanvas({ slideIndex, c1, c2, hud }: DonalkyPartic
     const geo = geoRef.current;
     const uniforms = uniformsRef.current;
     if (!geo || !uniforms) return;
+
+    if (slideIndex > 0) {
+      ensureAllFormations();
+    }
 
     const targetIdx = slideIndex % formationsRef.current.length;
     const currentPositions = geo.attributes.aPosEnd.array as Float32Array;
@@ -358,17 +365,24 @@ export function DonalkyParticleCanvas({ slideIndex, c1, c2, hud }: DonalkyPartic
 
     const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
     renderer.setSize(width, height);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.25));
     container.innerHTML = '';
     container.appendChild(renderer.domElement);
 
     const composer = new EffectComposer(renderer);
     composer.addPass(new RenderPass(scene, camera));
-    const bloomPass = new UnrealBloomPass(new THREE.Vector2(width, height), 0.42, 0.38, 0.22);
+    const bloomPass = new UnrealBloomPass(new THREE.Vector2(width, height), 0.38, 0.35, 0.24);
     composer.addPass(bloomPass);
-    const fxaaPass = new ShaderPass(FXAAShader);
-    fxaaPass.material.uniforms['resolution'].value.set(1 / width, 1 / height);
-    composer.addPass(fxaaPass);
+
+    // Precompute slides 1..5 in idle time after first frame
+    const wWin = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+    };
+    if (typeof wWin.requestIdleCallback === 'function') {
+      wWin.requestIdleCallback(() => ensureAllFormations(), { timeout: 1200 });
+    } else {
+      window.setTimeout(() => ensureAllFormations(), 300);
+    }
 
     // Geometry buffers
     const f0 = formationsRef.current[0];
@@ -411,9 +425,10 @@ export function DonalkyParticleCanvas({ slideIndex, c1, c2, hud }: DonalkyPartic
     const points = new THREE.Points(geo, mat);
     scene.add(points);
 
-    // Sample /IMG_2546.jpeg (strictly above-shoulders crop, white bg removed) into Formation 0
+    // Sample ./IMG_2546.webp (strictly above-shoulders crop, white bg removed) into Formation 0
     const img = new Image();
-    img.src = './IMG_2546.jpeg';
+    img.decoding = 'async';
+    img.src = './IMG_2546.webp';
     img.onload = () => {
       const off = document.createElement('canvas');
       off.width = GRID_W;
@@ -577,25 +592,65 @@ export function DonalkyParticleCanvas({ slideIndex, c1, c2, hud }: DonalkyPartic
       renderer.setSize(w, h);
       composer.setSize(w, h);
       bloomPass.resolution.set(w, h);
-      fxaaPass.material.uniforms['resolution'].value.set(1 / w, 1 / h);
+      wakeRender();
     };
     window.addEventListener('resize', onResize);
 
     let rafId = 0;
+    let isLoopRunning = false;
+    let isScrolledPastHero = window.scrollY > window.innerHeight * 0.96;
     const start = performance.now();
+
+    const shouldRender = () =>
+      !document.hidden && !motionPausedRef.current && !isScrolledPastHero;
+
     const animate = (now: number) => {
+      if (!shouldRender()) {
+        isLoopRunning = false;
+        rafId = 0;
+        return;
+      }
       rafId = requestAnimationFrame(animate);
       uniforms.uTime.value = Math.max(0, (now - start) / 1000);
       composer.render();
     };
-    rafId = requestAnimationFrame(animate);
+
+    const wakeRender = () => {
+      if (!isLoopRunning && shouldRender()) {
+        isLoopRunning = true;
+        rafId = requestAnimationFrame(animate);
+      }
+    };
+    wakeRenderRef.current = wakeRender;
+
+    const onScroll = () => {
+      const past = window.scrollY > window.innerHeight * 0.96;
+      if (past !== isScrolledPastHero) {
+        isScrolledPastHero = past;
+        if (!past) wakeRender();
+      }
+    };
+
+    const onVisibilityChange = () => {
+      if (!document.hidden) wakeRender();
+    };
+
+    window.addEventListener('scroll', onScroll, { passive: true });
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
+    // Paint initial frame and start loop only if hero is active
+    composer.render();
+    wakeRender();
 
     return () => {
-      cancelAnimationFrame(rafId);
+      if (rafId) cancelAnimationFrame(rafId);
+      wakeRenderRef.current = null;
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('pointerup', onPointerUp);
       window.removeEventListener('resize', onResize);
+      window.removeEventListener('scroll', onScroll);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       geo.dispose();
       mat.dispose();
       composer.dispose();

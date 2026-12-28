@@ -71,28 +71,6 @@ export function SpotifyProvider({ children }: { children: React.ReactNode }) {
     isPlayingRef.current = isPlaying;
   }, [isPlaying]);
 
-  // Fetch official Spotify album cover art via Spotify oEmbed
-  useEffect(() => {
-    let cancelled = false;
-    SPOTIFY_TRACKS.forEach(async (t) => {
-      try {
-        const res = await fetch(
-          `https://open.spotify.com/oembed?url=${encodeURIComponent(t.url)}`
-        );
-        if (!res.ok) return;
-        const json = (await res.json()) as { thumbnail_url?: string };
-        if (!cancelled && json.thumbnail_url) {
-          setCovers((prev) => ({ ...prev, [t.id]: json.thumbnail_url! }));
-        }
-      } catch {
-        // Fallback SVG cover remains active
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
   const initController = useCallback((el: HTMLDivElement, api: SpotifyIFrameAPI) => {
     if (controllerRef.current || creatingRef.current) return;
     creatingRef.current = true;
@@ -146,15 +124,26 @@ export function SpotifyProvider({ children }: { children: React.ReactNode }) {
     [initController]
   );
 
-  // Preload Spotify Embed IFrame API script once on mount so window.SpotifyIframeApi is ready
-  useEffect(() => {
-    window.onSpotifyIframeApiReady = (IFrameAPI) => {
-      apiRef.current = IFrameAPI;
-      window.SpotifyIframeApi = IFrameAPI;
-      if (hostElRef.current && !controllerRef.current && !creatingRef.current) {
-        initController(hostElRef.current, IFrameAPI);
+  const spotifyLoadedRef = useRef(false);
+
+  const ensureSpotifyLoaded = useCallback(() => {
+    if (spotifyLoadedRef.current) return;
+    spotifyLoadedRef.current = true;
+
+    SPOTIFY_TRACKS.forEach(async (t) => {
+      try {
+        const res = await fetch(
+          `https://open.spotify.com/oembed?url=${encodeURIComponent(t.url)}`
+        );
+        if (!res.ok) return;
+        const json = (await res.json()) as { thumbnail_url?: string };
+        if (json.thumbnail_url) {
+          setCovers((prev) => ({ ...prev, [t.id]: json.thumbnail_url! }));
+        }
+      } catch {
+        // Fallback SVG cover remains active
       }
-    };
+    });
 
     if (!document.querySelector('script[data-spotify-iframe-api]')) {
       const script = document.createElement('script');
@@ -168,7 +157,39 @@ export function SpotifyProvider({ children }: { children: React.ReactNode }) {
     }
   }, [initController]);
 
+  // Register Spotify callback immediately, but defer 3rd-party network loads until idle
+  useEffect(() => {
+    window.onSpotifyIframeApiReady = (IFrameAPI) => {
+      apiRef.current = IFrameAPI;
+      window.SpotifyIframeApi = IFrameAPI;
+      if (hostElRef.current && !controllerRef.current && !creatingRef.current) {
+        initController(hostElRef.current, IFrameAPI);
+      }
+    };
+
+    const w = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    let idleId = 0;
+    const timer = window.setTimeout(() => {
+      if (typeof w.requestIdleCallback === 'function') {
+        idleId = w.requestIdleCallback(() => ensureSpotifyLoaded(), { timeout: 1400 });
+      } else {
+        ensureSpotifyLoaded();
+      }
+    }, 550);
+
+    return () => {
+      clearTimeout(timer);
+      if (idleId && typeof w.cancelIdleCallback === 'function') {
+        w.cancelIdleCallback(idleId);
+      }
+    };
+  }, [ensureSpotifyLoaded, initController]);
+
   const selectTrack = useCallback((idx: number, autoPlay = false) => {
+    ensureSpotifyLoaded();
     const normalized = ((idx % SPOTIFY_TRACKS.length) + SPOTIFY_TRACKS.length) % SPOTIFY_TRACKS.length;
     setTrackIndex(normalized);
     const targetTrack = SPOTIFY_TRACKS[normalized];
@@ -189,9 +210,10 @@ export function SpotifyProvider({ children }: { children: React.ReactNode }) {
       pendingPlayRef.current = true;
       setIsLoading(true);
     }
-  }, []);
+  }, [ensureSpotifyLoaded]);
 
   const togglePlay = useCallback(() => {
+    ensureSpotifyLoaded();
     // Ensure the Spotify embed is visibly mounted in-viewport so browsers allow playback
     setEmbedOpen(true);
 
@@ -209,7 +231,7 @@ export function SpotifyProvider({ children }: { children: React.ReactNode }) {
     // Controller not ready yet: queue playback as soon as 'ready' fires
     pendingPlayRef.current = !isPlayingRef.current;
     setIsLoading(true);
-  }, []);
+  }, [ensureSpotifyLoaded]);
 
   const nextTrack = useCallback(() => {
     selectTrack(trackIndexRef.current + 1, isPlayingRef.current);

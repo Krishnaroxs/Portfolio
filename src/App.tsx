@@ -1,22 +1,67 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { X } from 'lucide-react';
 import { DONALKY_SLIDES } from './data/krishna';
-import { DonalkyParticleCanvas, ParticleHudConfig } from './components/DonalkyParticleCanvas';
+import type { ParticleHudConfig } from './components/DonalkyParticleCanvas';
 import { Header, PageRoute } from './components/Header';
 import { Hero } from './components/Hero';
-import { PracticeMatrix } from './components/PracticeMatrix';
-import { FolderWork } from './components/FolderWork';
-import { ExperienceSection } from './components/ExperienceSection';
-import { KeyboardFooter3D } from './components/KeyboardFooter3D';
+import { LazySection } from './components/LazySection';
 import { PaperDock } from './components/PaperDock';
-import {
-  AboutPage,
-  ContactPage,
-  CredentialsPage,
-  ProcessPage,
-  WorkPage,
-} from './components/SubPages';
 import { SpotifyProvider, useSpotify } from './context/SpotifyContext';
+import {
+  loadAboutPage,
+  loadContactPage,
+  loadCredentialsPage,
+  loadDonalkyParticleCanvas,
+  loadExperienceSection,
+  loadFolderWork,
+  loadKeyboardFooter3D,
+  loadPracticeMatrix,
+  loadProcessPage,
+  loadWorkPage,
+  startBackgroundWarmup,
+} from './utils/loaders';
+
+const DonalkyParticleCanvas = lazy(() =>
+  loadDonalkyParticleCanvas().then((m) => ({ default: m.DonalkyParticleCanvas }))
+);
+const PracticeMatrix = lazy(() =>
+  loadPracticeMatrix().then((m) => ({ default: m.PracticeMatrix }))
+);
+const FolderWork = lazy(() =>
+  loadFolderWork().then((m) => ({ default: m.FolderWork }))
+);
+const ExperienceSection = lazy(() =>
+  loadExperienceSection().then((m) => ({ default: m.ExperienceSection }))
+);
+const KeyboardFooter3D = lazy(() =>
+  loadKeyboardFooter3D().then((m) => ({ default: m.KeyboardFooter3D }))
+);
+
+const WorkPage = lazy(loadWorkPage);
+const ProcessPage = lazy(loadProcessPage);
+const AboutPage = lazy(loadAboutPage);
+const CredentialsPage = lazy(loadCredentialsPage);
+const ContactPage = lazy(loadContactPage);
+
+function RouteLoadingFallback({ look }: { look: 'glass' | 'paper' }) {
+  return (
+    <section
+      className={look === 'glass' ? 'donalky-section' : ''}
+      style={{ paddingTop: 48, paddingBottom: 48, minHeight: '68vh', display: 'grid', placeItems: 'center' }}
+    >
+      <span
+        className="mono"
+        style={{
+          fontSize: 11,
+          letterSpacing: '0.14em',
+          color: look === 'glass' ? 'rgba(255,255,255,0.45)' : 'var(--ink-3)',
+        }}
+      >
+        LOADING SECTION…
+      </span>
+    </section>
+  );
+}
 
 function PersistentSpotifyPlayer() {
   const { attachHostRef, embedOpen, setEmbedOpen, currentTrack, isPlaying } = useSpotify();
@@ -112,6 +157,9 @@ function PortfolioShell() {
     floatAmp: 0.06,
   });
 
+  // Staggered idle prefetch for below-the-fold sections, tabs, Paper look & WebP assets
+  useEffect(() => startBackgroundWarmup(), []);
+
   const handleToggleLook = (nextLook: 'glass' | 'paper') => {
     document.documentElement.setAttribute('data-look', nextLook);
     const meta = document.querySelector('meta[name="theme-color"]');
@@ -136,7 +184,7 @@ function PortfolioShell() {
   const navigate = (nextRoute: PageRoute) => {
     const run = () => {
       setRoute(nextRoute);
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      window.scrollTo({ top: 0, behavior: 'auto' });
     };
     if ('startViewTransition' in document && !motionPaused) {
       (document as Document & { startViewTransition: (cb: () => void) => void }).startViewTransition(run);
@@ -150,12 +198,15 @@ function PortfolioShell() {
   return (
     <>
       {look === 'glass' && (
-        <DonalkyParticleCanvas
-          slideIndex={slideIndex}
-          c1={modalColors?.c1 ?? activeSlide.c1}
-          c2={modalColors?.c2 ?? activeSlide.c2}
-          hud={hud}
-        />
+        <Suspense fallback={null}>
+          <DonalkyParticleCanvas
+            slideIndex={slideIndex}
+            c1={modalColors?.c1 ?? activeSlide.c1}
+            c2={modalColors?.c2 ?? activeSlide.c2}
+            hud={hud}
+            motionPaused={motionPaused}
+          />
+        </Suspense>
       )}
 
       <Header
@@ -178,20 +229,32 @@ function PortfolioShell() {
               hud={hud}
               onHudChange={setHud}
             />
-            <PracticeMatrix look={look} />
-            <FolderWork look={look} onNavigate={navigate} onModalColors={setModalColors} />
-            <ExperienceSection look={look} />
+            <LazySection id="practice" minHeight={480} eagerAfterMs={450} look={look}>
+              <PracticeMatrix look={look} />
+            </LazySection>
+            <LazySection id="work" minHeight={520} eagerAfterMs={750} look={look}>
+              <FolderWork look={look} onNavigate={navigate} onModalColors={setModalColors} />
+            </LazySection>
+            <LazySection id="timeline" minHeight={460} eagerAfterMs={1050} look={look}>
+              <ExperienceSection look={look} />
+            </LazySection>
           </>
         )}
-        {route === 'work' && <WorkPage look={look} />}
-        {route === 'process' && <ProcessPage look={look} />}
-        {route === 'about' && <AboutPage look={look} />}
-        {route === 'credentials' && <CredentialsPage look={look} />}
-        {route === 'contact' && <ContactPage look={look} />}
+        {route !== 'home' && (
+          <Suspense fallback={<RouteLoadingFallback look={look} />}>
+            {route === 'work' && <WorkPage look={look} />}
+            {route === 'process' && <ProcessPage look={look} />}
+            {route === 'about' && <AboutPage look={look} />}
+            {route === 'credentials' && <CredentialsPage look={look} />}
+            {route === 'contact' && <ContactPage look={look} />}
+          </Suspense>
+        )}
       </main>
 
       <div style={{ position: 'relative', zIndex: 2 }}>
-        <KeyboardFooter3D onNavigate={navigate} />
+        <LazySection id="footer" minHeight={390} eagerAfterMs={1350} look={look}>
+          <KeyboardFooter3D onNavigate={navigate} motionPaused={motionPaused} />
+        </LazySection>
       </div>
       <PaperDock look={look} route={route} onNavigate={navigate} />
       <PersistentSpotifyPlayer />

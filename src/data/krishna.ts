@@ -68,7 +68,7 @@ export const PROFILE = {
   phone: '+91 8130276350',
   linkedin: 'https://www.linkedin.com/in/krishnatelang',
   resumeUrl: './Krishna_Telang_Resume.pdf',
-  avatarUrl: './krishna-portrait.jpg',
+  avatarUrl: './krishna-portrait.webp',
   statusText: 'Delivering enterprise analytics for Tata Motors',
   paperStatusText: 'Analytics, Governance & Agile Delivery @ Tata Technologies',
   personality: 'ENFJ-A',

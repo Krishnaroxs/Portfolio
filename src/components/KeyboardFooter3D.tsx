@@ -10,6 +10,7 @@ import { PageRoute, useMumbaiTime } from './Header';
 
 interface KeyboardFooter3DProps {
   onNavigate: (route: PageRoute) => void;
+  motionPaused?: boolean;
 }
 
 type IconName =
@@ -464,9 +465,11 @@ function createSculptedKeycapGeometry(
   return geo;
 }
 
-export function KeyboardFooter3D({ onNavigate }: KeyboardFooter3DProps) {
+export function KeyboardFooter3D({ onNavigate, motionPaused = false }: KeyboardFooter3DProps) {
   const mountRef = useRef<HTMLDivElement>(null);
   const soundOnRef = useRef(false);
+  const motionPausedRef = useRef(motionPaused);
+  const wakeLoopRef = useRef<(() => void) | null>(null);
   const [soundOn, setSoundOn] = useState(false);
   const [activeKeyLabel, setActiveKeyLabel] = useState('KT · 11');
   const [copiedContact, setCopiedContact] = useState<'email' | 'phone' | null>(null);
@@ -489,7 +492,13 @@ export function KeyboardFooter3D({ onNavigate }: KeyboardFooter3DProps) {
   useEffect(() => {
     soundOnRef.current = soundOn;
     updateSpaceTextureRef.current?.(soundOn);
+    wakeLoopRef.current?.();
   }, [soundOn]);
+
+  useEffect(() => {
+    motionPausedRef.current = motionPaused;
+    if (!motionPaused) wakeLoopRef.current?.();
+  }, [motionPaused]);
 
   useEffect(() => {
     const container = mountRef.current;
@@ -508,7 +517,7 @@ export function KeyboardFooter3D({ onNavigate }: KeyboardFooter3DProps) {
 
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
     renderer.setSize(width, height);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.04;
     renderer.shadowMap.enabled = true;
@@ -528,7 +537,7 @@ export function KeyboardFooter3D({ onNavigate }: KeyboardFooter3DProps) {
     const keyLight = new THREE.DirectionalLight('#fff6e6', 2.25);
     keyLight.position.set(-5.2, 7.0, 3.6);
     keyLight.castShadow = true;
-    keyLight.shadow.mapSize.set(2048, 2048);
+    keyLight.shadow.mapSize.set(1024, 1024);
     keyLight.shadow.camera.near = 1;
     keyLight.shadow.camera.far = 20;
     keyLight.shadow.camera.left = -4.5;
@@ -822,6 +831,7 @@ export function KeyboardFooter3D({ onNavigate }: KeyboardFooter3DProps) {
       const rect = renderer.domElement.getBoundingClientRect();
       pointerNormX = ((e.clientX - rect.left) / rect.width - 0.5) * 2;
       pointerNormY = ((e.clientY - rect.top) / rect.height - 0.5) * 2;
+      wakeLoop();
 
       const hit = findHit(e.clientX, e.clientY);
       if (hit !== hoveredKey) {
@@ -851,6 +861,7 @@ export function KeyboardFooter3D({ onNavigate }: KeyboardFooter3DProps) {
         hoveredKey = null;
       }
       setActiveKeyLabel('KT · 11');
+      wakeLoop();
     };
 
     const onPointerDown = (e: PointerEvent) => {
@@ -858,11 +869,13 @@ export function KeyboardFooter3D({ onNavigate }: KeyboardFooter3DProps) {
       if (!hit) return;
       hit.targetOffset = hit.spec.isSpace ? -0.2 : -0.24;
       setActiveKeyLabel(`PRESSED · ${hit.spec.label}`);
+      wakeLoop();
       if (soundOnRef.current || hit.spec.isSpace) {
         playSwitchSound(audioCtxRef, 'press', 0.92 + Math.random() * 0.18);
       }
       setTimeout(() => {
         hit.targetOffset = hoveredKey === hit ? 0.06 : 0;
+        wakeLoop();
         hit.spec.action();
       }, 115);
     };
@@ -877,25 +890,36 @@ export function KeyboardFooter3D({ onNavigate }: KeyboardFooter3DProps) {
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
+      wakeLoop();
     };
     window.addEventListener('resize', onResize);
 
     let rafId = 0;
+    let isRunning = false;
+    let isVisible = true;
     let lastTime = performance.now();
 
     const animate = (now: number) => {
-      rafId = requestAnimationFrame(animate);
+      if (!isVisible || document.hidden || motionPausedRef.current) {
+        isRunning = false;
+        rafId = 0;
+        return;
+      }
+
       const dt = Math.min(0.032, (now - lastTime) / 1000);
       lastTime = now;
 
       // Smooth pointer parallax camera tilt
       const targetCamX = baseCamPos.x + pointerNormX * 0.35;
       const targetCamY = baseCamPos.y - pointerNormY * 0.18;
-      camera.position.x += (targetCamX - camera.position.x) * 0.1;
-      camera.position.y += (targetCamY - camera.position.y) * 0.1;
+      const camDeltaX = targetCamX - camera.position.x;
+      const camDeltaY = targetCamY - camera.position.y;
+      camera.position.x += camDeltaX * 0.1;
+      camera.position.y += camDeltaY * 0.1;
       camera.lookAt(lookTarget);
 
       // Spring-damper physics on each sculpted keycap
+      let settled = Math.abs(camDeltaX) < 0.0005 && Math.abs(camDeltaY) < 0.0005;
       for (const k of keys) {
         const stiffness = k.spec.isSpace ? 620 : 900;
         const damping = k.spec.isSpace ? 30 : 46;
@@ -904,14 +928,59 @@ export function KeyboardFooter3D({ onNavigate }: KeyboardFooter3DProps) {
         k.vy = (k.vy + force * dt) * Math.exp(-damping * dt);
         k.y += k.vy * dt;
         k.capGroup.position.y = k.y;
+        if (Math.abs(targetY - k.y) > 0.00025 || Math.abs(k.vy) > 0.0005) {
+          settled = false;
+        }
       }
 
       renderer.render(scene, camera);
+
+      // Sleep RAF when keys and pointer tilt come to rest; wake immediately on interaction
+      if (settled) {
+        isRunning = false;
+        rafId = 0;
+      } else {
+        rafId = requestAnimationFrame(animate);
+      }
     };
-    rafId = requestAnimationFrame(animate);
+
+    const wakeLoop = () => {
+      if (!isRunning && isVisible && !document.hidden && !motionPausedRef.current) {
+        isRunning = true;
+        lastTime = performance.now();
+        rafId = requestAnimationFrame(animate);
+      }
+    };
+    wakeLoopRef.current = wakeLoop;
+
+    const io =
+      typeof IntersectionObserver !== 'undefined'
+        ? new IntersectionObserver(
+            (entries) => {
+              const nextVis = entries.some((e) => e.isIntersecting);
+              if (nextVis !== isVisible) {
+                isVisible = nextVis;
+                if (nextVis) wakeLoop();
+              }
+            },
+            { rootMargin: '120px 0px' }
+          )
+        : null;
+    io?.observe(container);
+
+    const onVisibility = () => {
+      if (!document.hidden) wakeLoop();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+
+    // Initial crisp render
+    renderer.render(scene, camera);
 
     return () => {
-      cancelAnimationFrame(rafId);
+      if (rafId) cancelAnimationFrame(rafId);
+      wakeLoopRef.current = null;
+      io?.disconnect();
+      document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('resize', onResize);
       renderer.domElement.removeEventListener('pointermove', onPointerMove);
       renderer.domElement.removeEventListener('pointerleave', onPointerLeave);

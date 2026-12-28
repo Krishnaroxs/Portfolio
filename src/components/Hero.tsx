@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import {
   ArrowDown,
   ArrowLeft,
@@ -20,9 +20,13 @@ import {
   ROTATING_ROLES,
 } from '../data/krishna';
 import { useSpotify } from '../context/SpotifyContext';
-import { PaperPullCanvas } from './PaperPullCanvas';
 import { PageRoute, useMumbaiTime } from './Header';
-import { ParticleHudConfig } from './DonalkyParticleCanvas';
+import type { ParticleHudConfig } from './DonalkyParticleCanvas';
+import { loadPaperPullCanvas } from '../utils/loaders';
+
+const PaperPullCanvas = lazy(() =>
+  loadPaperPullCanvas().then((m) => ({ default: m.PaperPullCanvas }))
+);
 
 interface HeroProps {
   look: 'glass' | 'paper';
@@ -322,7 +326,27 @@ export function Hero({
               </div>
             </div>
 
-            <PaperPullCanvas />
+            <Suspense
+              fallback={
+                <div
+                  className="paper-card"
+                  style={{
+                    minHeight: 280,
+                    borderRadius: 20,
+                    background: '#faeedd',
+                    display: 'grid',
+                    placeItems: 'center',
+                    fontFamily: 'var(--font-mono)',
+                    fontSize: 11,
+                    color: 'var(--ink-3)',
+                  }}
+                >
+                  LOADING CONNECTOR CANVAS…
+                </div>
+              }
+            >
+              <PaperPullCanvas />
+            </Suspense>
 
             {/* Paper-Styled Mini Spotify Player (Synced with Glass Hero, About & Macropad CRT) */}
             <div
@@ -623,7 +647,9 @@ export function Hero({
             type="button"
             className="btn-primary"
             onClick={() => {
-              const el = document.getElementById('practice');
+              const el =
+                document.getElementById('practice') ??
+                document.getElementById('practice-lazy-wrap');
               el?.scrollIntoView({ behavior: 'smooth' });
             }}
           >
@@ -795,7 +821,12 @@ export function Hero({
         <button
           type="button"
           className="mono"
-          onClick={() => document.getElementById('practice')?.scrollIntoView({ behavior: 'smooth' })}
+          onClick={() =>
+            (
+              document.getElementById('practice') ??
+              document.getElementById('practice-lazy-wrap')
+            )?.scrollIntoView({ behavior: 'smooth' })
+          }
           style={{
             display: 'inline-flex',
             flexDirection: 'column',

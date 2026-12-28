@@ -37,7 +37,7 @@ export function PaperPullCanvas() {
     if (!ctx) return;
 
     const img = new Image();
-    img.src = './connector.png';
+    img.src = './connector.webp';
     img.onload = () => {
       const w = 920;
       const h = Math.round((img.naturalHeight / img.naturalWidth) * w);

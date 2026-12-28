@@ -1,5 +1,6 @@
 import { Award, Briefcase, Compass, Home, Mail, User, Layers } from 'lucide-react';
 import { PageRoute } from './Header';
+import { prefetchRoute } from '../utils/loaders';
 
 interface PaperDockProps {
   look: 'glass' | 'paper';
@@ -28,6 +29,8 @@ export function PaperDock({ look, route, onNavigate }: PaperDockProps) {
             type="button"
             className={`dock-item ${route === id ? 'active' : ''}`}
             onClick={() => onNavigate(id)}
+            onMouseEnter={() => prefetchRoute(id)}
+            onFocus={() => prefetchRoute(id)}
             title={label}
             aria-label={label}
           >
@@ -46,7 +49,9 @@ export function PaperDock({ look, route, onNavigate }: PaperDockProps) {
           type="button"
           className="dock-item"
           onClick={() => {
-            const el = document.getElementById('practice');
+            const el =
+              document.getElementById('practice') ??
+              document.getElementById('practice-lazy-wrap');
             if (el) {
               el.scrollIntoView({ behavior: 'smooth' });
             } else {
